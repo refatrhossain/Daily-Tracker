@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Marketing calendar</title>
+<style>
+  :root {
+    --border: #e5e3dc; --border-strong: #c9c7bd; --border-accent: #378ADD;
+    --surface-1: #f4f2ec; --surface-2: #ffffff;
+    --text-primary: #1a1a18; --text-secondary: #6b6a63; --text-muted: #9a9890;
+    --text-accent: #185fa5; --bg-accent: #e6f1fb;
+    --radius: 8px; --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --border: #3a3a37; --border-strong: #4c4c48;
+      --surface-1: #242422; --surface-2: #1a1a18;
+      --text-primary: #f0efe9; --text-secondary: #b4b2a9; --text-muted: #888780;
+      --text-accent: #85b7eb; --bg-accent: #0c447c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: var(--font-sans); background: var(--surface-1); color: var(--text-primary); margin: 0; padding: 24px 16px; }
+  #app { max-width: 480px; margin: 0 auto; background: var(--surface-2); border: 0.5px solid var(--border); border-radius: 12px; padding: 20px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+  .header h3 { font-size: 18px; font-weight: 600; margin: 0; }
+  .nav-btn { border: 0.5px solid var(--border-strong); background: var(--surface-2); border-radius: var(--radius); width: 32px; height: 32px; cursor: pointer; font-size: 16px; color: var(--text-primary); }
+  .nav-btn:hover { background: var(--surface-1); }
+
+  .summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 1.25rem; }
+  .stat-card { background: var(--surface-1); border-radius: var(--radius); padding: 10px 12px; }
+  .stat-label { font-size: 12px; color: var(--text-secondary); margin: 0 0 2px; }
+  .stat-value { font-size: 20px; font-weight: 600; margin: 0; }
+
+  .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .dow { font-size: 12px; color: var(--text-secondary); text-align: center; padding-bottom: 4px; }
+  .day { position: relative; border: 0.5px solid var(--border); border-radius: var(--radius); min-height: 56px; padding: 6px; cursor: pointer; background: var(--surface-2); }
+  .day:hover { border-color: var(--border-strong); }
+  .day.empty { visibility: hidden; }
+  .day.today { border: 2px solid var(--border-accent); }
+  .day.selected { background: var(--surface-1); }
+  .daynum { font-size: 13px; color: var(--text-secondary); }
+  .dot { position: absolute; bottom: 6px; left: 6px; width: 8px; height: 8px; border-radius: 50%; background: #378ADD; }
+
+  .panel { margin-top: 1.5rem; background: var(--surface-1); border-radius: var(--radius); padding: 1rem; }
+  .panel h4 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  .field-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 0.5px solid var(--border); gap: 12px; }
+  .field-row:first-of-type { border-top: none; }
+  .field-label { font-size: 14px; }
+  .field-input { width: 72px; height: 32px; border: 0.5px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--text-primary); text-align: right; padding: 0 8px; font-size: 14px; }
+  .empty-hint { font-size: 13px; color: var(--text-muted); text-align: center; padding: 1.5rem 0; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h2 class="sr-only">Marketing calendar tracker</h2>
+  <div class="header">
+    <button class="nav-btn" id="prevBtn" aria-label="Previous month">&#8249;</button>
+    <h3 id="monthLabel"></h3>
+    <button class="nav-btn" id="nextBtn" aria-label="Next month">&#8250;</button>
+  </div>
+
+  <div class="summary" id="summary"></div>
+
+  <div class="grid" id="dowRow"></div>
+  <div class="grid" id="calGrid" style="margin-top:6px;"></div>
+
+  <div class="panel" id="panel"><div class="empty-hint">Tap a day to log your numbers</div></div>
+</div>
+
+<script>
+(function() {
+  const STORAGE_KEY = 'marketing-calendar-entries';
+  const FIELDS = [
+    { key: 'emailsSent', label: 'Emails sent' },
+    { key: 'replies', label: 'Replies' },
+    { key: 'positiveReplies', label: 'Positive replies' },
+    { key: 'postsPublished', label: 'Posts published' }
+  ];
+
+  const dowNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const dowRow = document.getElementById('dowRow');
+  dowNames.forEach(d => {
+    const el = document.createElement('div');
+    el.className = 'dow';
+    el.textContent = d;
+    dowRow.appendChild(el);
+  });
+
+  let current = new Date();
+  current.setDate(1);
+  let selectedKey = null;
+
+  function loadAll() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+    catch (e) { return {}; }
+  }
+  function saveAll(data) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }
+  function emptyEntry() {
+    const e = {};
+    FIELDS.forEach(f => e[f.key] = 0);
+    return e;
+  }
+  function keyFor(y, m, d) {
+    return y + '-' + String(m+1).padStart(2,'0') + '-' + String(d).padStart(2,'0');
+  }
+  function hasActivity(entry) {
+    return FIELDS.some(f => (entry[f.key] || 0) > 0);
+  }
+
+  function renderSummary(y, m, data) {
+    const totals = {};
+    FIELDS.forEach(f => totals[f.key] = 0);
+    Object.keys(data).forEach(key => {
+      const [ky, km] = key.split('-').map(Number);
+      if (ky === y && km === m + 1) {
+        FIELDS.forEach(f => totals[f.key] += (data[key][f.key] || 0));
+      }
+    });
+    const summaryEl = document.getElementById('summary');
+    summaryEl.innerHTML = FIELDS.map(f =>
+      '<div class="stat-card"><p class="stat-label">' + f.label + '</p><p class="stat-value">' + totals[f.key] + '</p></div>'
+    ).join('');
+  }
+
+  function render() {
+    const y = current.getFullYear();
+    const m = current.getMonth();
+    document.getElementById('monthLabel').textContent =
+      current.toLocaleString('default', { month: 'long', year: 'numeric' });
+
+    const data = loadAll();
+    renderSummary(y, m, data);
+
+    const grid = document.getElementById('calGrid');
+    grid.innerHTML = '';
+
+    const firstDow = new Date(y, m, 1).getDay();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const today = new Date();
+    const isThisMonth = today.getFullYear() === y && today.getMonth() === m;
+
+    for (let i = 0; i < firstDow; i++) {
+      const el = document.createElement('div');
+      el.className = 'day empty';
+      grid.appendChild(el);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = keyFor(y, m, d);
+      const entry = data[key] || emptyEntry();
+      const cell = document.createElement('div');
+      cell.className = 'day' + (isThisMonth && today.getDate() === d ? ' today' : '') + (key === selectedKey ? ' selected' : '');
+      cell.innerHTML = '<div class="daynum">' + d + '</div>';
+      if (hasActivity(entry)) cell.innerHTML += '<div class="dot"></div>';
+      cell.addEventListener('click', () => { selectedKey = key; render(); });
+      grid.appendChild(cell);
+    }
+
+    if (selectedKey) renderPanel(selectedKey);
+  }
+
+  function renderPanel(key) {
+    const data = loadAll();
+    const entry = data[key] || emptyEntry();
+    const panel = document.getElementById('panel');
+    const dateObj = new Date(key + 'T00:00:00');
+    const label = dateObj.toLocaleDateString('default', { weekday: 'long', month: 'long', day: 'numeric' });
+
+    panel.innerHTML = '<h4>' + label + '</h4>' + FIELDS.map(f =>
+      '<div class="field-row"><span class="field-label">' + f.label + '</span>' +
+      '<input class="field-input" type="number" min="0" step="1" data-field="' + f.key + '" value="' + (entry[f.key] || 0) + '"></div>'
+    ).join('');
+
+    FIELDS.forEach(f => {
+      const input = panel.querySelector('[data-field="' + f.key + '"]');
+      input.addEventListener('change', () => {
+        const d = loadAll();
+        const e = d[key] || emptyEntry();
+        const val = parseInt(input.value, 10);
+        e[f.key] = isNaN(val) || val < 0 ? 0 : val;
+        d[key] = e;
+        saveAll(d);
+        render();
+      });
+    });
+  }
+
+  document.getElementById('prevBtn').addEventListener('click', () => { current.setMonth(current.getMonth() - 1); render(); });
+  document.getElementById('nextBtn').addEventListener('click', () => { current.setMonth(current.getMonth() + 1); render(); });
+
+  render();
+})();
+</script>
+</body>
+</html>
